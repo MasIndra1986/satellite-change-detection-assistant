@@ -53,6 +53,8 @@ def main():
                     "Development validation: outputs/development/summary.md\n"
                     "Demo video script: docs/demo-video-script.md "
                     "Demo video: https://youtu.be/E9u_1dsENgg\n"
+                    "Code: https://github.com/MasIndra1986/"
+                    "satellite-change-detection-assistant\n"
                     "No credentials or API keys are included or required.\n")
         count += 1
     print(f"{OUT}  files={count}  bytes={OUT.stat().st_size}")

@@ -26,6 +26,7 @@ LIVE_RAW = WORK / "live-raw.webm"
 W, H = 1280, 720
 BG, FG, ACCENT, MUTED = (13, 27, 42), (240, 244, 248), (64, 196, 255), (160, 175, 190)
 VIDEO_LINK = "youtu.be/E9u_1dsENgg"
+GITHUB_LINK = "github.com/MasIndra1986/satellite-change-detection-assistant"
 
 
 def font(size, bold=False):
@@ -98,14 +99,42 @@ def water_chart(vez):
     peak = max(o["water_area_ha"] for o in obs)
     bw = 640 // (len(obs) * 2)
     for i, o in enumerate(obs):
-        h = int(250 * o["water_area_ha"] / peak)
+        h = int(205 * o["water_area_ha"] / peak)
         x = 40 + i * bw * 2
-        d.rectangle([x, 340 - h, x + bw, 340], fill=ACCENT)
-        d.text((x, 348), o["date"][:4], font=font(20), fill=FG)
-        d.text((x, 340 - h - 28), f"{o['water_area_ha']:.1f}",
+        d.rectangle([x, 292 - h, x + bw, 292], fill=ACCENT)
+        d.text((x, 298), o["date"][:4], font=font(20), fill=FG)
+        d.text((x, 292 - h - 28), f"{o['water_area_ha']:.1f}",
                font=font(20, True), fill=FG)
     d.text((40, 8), "Water area (hectares)", font=font(22, True), fill=MUTED)
+    # Honest sampling note: the early drop is reservoir emptying that
+    # preceded dismantling, not the removal itself (summary.md series:
+    # same-season Jun-Sep composites 2016/2017/2018/2021/2022).
+    for i, line in enumerate([
+            "Summer composites (Jun-Sep), not monthly.",
+            "2017-2018 drop = reservoir emptying;",
+            "dismantling followed in 2019-2020."]):
+        d.text((40, 326 + 23 * i), line, font=font(18), fill=MUTED)
     path = WORK / "vezins-chart.png"
+    img.save(path)
+    return path
+
+
+def gelt_card():
+    """Real Gelt before/after chip with its actual Uncertain verdict."""
+    src = Image.open(ROOT / "outputs/development/gelt-weir-uk"
+                     / "before_after.png").convert("RGB")
+    half = src.width // 2
+    img = Image.new("RGB", (640, 400), (18, 40, 61))
+    d = ImageDraw.Draw(img)
+    for i, label in enumerate(["2023", "2025"]):
+        chip = src.crop((i * half + 2, 0, (i + 1) * half - 2, src.height))
+        chip = chip.resize((296, 296), Image.NEAREST)
+        x = 16 + i * 312
+        img.paste(chip, (x, 44))
+        d.text((x, 12), label, font=font(22, True), fill=FG)
+    d.text((16, 352), "Status both periods: Uncertain + needs_review",
+           font=font(21, True), fill=(255, 209, 102))
+    path = WORK / "gelt-uncertain.png"
     img.save(path)
     return path
 
@@ -155,7 +184,10 @@ def segments():
           "Association in time is not proof of causality."],
          "The verdict in plain words: the barrier is absent. It was still "
          "present in June twenty sixteen and gone by June twenty twenty "
-         "two. The recorded removal falls inside that window.",
+         "two. The recorded removal falls inside that window. The chart "
+         "uses summer composites, and its early drop is reservoir "
+         "emptying, before dismantling in twenty nineteen to twenty "
+         "twenty.",
          water_chart(vez)),
         ("slide", "Why not Earth Engine or a chatbot?",
          ["Earth Engine: a powerful toolbox you must code yourself.",
@@ -176,12 +208,22 @@ def segments():
          "Validation is honest. Most removals are read correctly, the "
          "no-change control stays present, and the sub-pixel weir stays "
          "Uncertain. No hard-coded answers anywhere.", None),
+        ("slide", "Proof it can say Uncertain",
+         ["Old Water Weir, River Gelt, England.",
+          "Weir about 1 by 8 metres: below one 10 m pixel.",
+          "2023 and 2025 both return Uncertain.",
+          "When it can't see clearly, it says Uncertain \u2014 not a guess."],
+         "Proof: this sub-pixel Gelt weir returns Uncertain in both "
+         "observations. When it can't see clearly, it says Uncertain, "
+         "not a guess.",
+         gelt_card()),
         ("slide", "Try it yourself",
          ["Indra Setiawan",
           "docker compose up",
           "Then open localhost:8000 and ask your own question.",
+          f"Code: {GITHUB_LINK}",
           f"Demo video: {VIDEO_LINK}"],
-         "Built by Indra Setiawan. Run docker compose up, open "
+         "Built by Eendra Suh-tee-AH-wahn. Run docker compose up, open "
          "localhost eight thousand, and verify every number yourself.",
          None),
     ]
@@ -272,7 +314,9 @@ def main():
                 check=True, capture_output=True)
         else:
             png = WORK / f"seg{i}.png"
-            slide(title, body, narration, image).save(png)
+            caption = narration.replace("Eendra Suh-tee-AH-wahn",
+                                        "Indra Setiawan")
+            slide(title, body, caption, image).save(png)
             subprocess.run(
                 ["ffmpeg", "-y", "-loop", "1", "-i", str(png), "-i", str(wav),
                  "-vf", fade, "-c:v", "libx264", "-tune", "stillimage",
