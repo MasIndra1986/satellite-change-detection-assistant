@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Satellite Change Detection Assistant</title>
+<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem}
+label{display:block;margin:.6rem 0}input,textarea{width:100%;padding:.5rem}
+button{padding:.6rem 1.2rem;margin-top:.6rem}pre{background:#111;color:#eee;padding:1rem;overflow:auto}
+.warn{color:#b45309;font-weight:600}</style></head>
+<body>
+<h1>Satellite Change Detection Assistant</h1>
+<p>Evidence-first change indicators (MNDWI water, Sentinel-1 flood, NDVI, NDBI,
+dNBR, NDTI, NDCI). Real Sentinel-2/1 composites via Microsoft Planetary Computer;
+labelled SYNTHETIC fallback when offline. Barrier questions
+(dam/weir) return Present/Absent/Uncertain with a removal window.</p>
+<label>Latitude <input id="lat" type="number" step="any" value="-8.2192"></label>
+<label>Longitude <input id="lon" type="number" step="any" value="114.3691"></label>
+<label>Radius (m, 50-5000) <input id="radius" type="number" value="500" min="50" max="5000"></label>
+<label>Question <textarea id="q">Did flood water area increase after the event?</textarea></label>
+<button id="go">Ask</button>
+<p id="warn" class="warn"></p>
+<pre id="out">Result will appear here.</pre>
+<script>
+document.getElementById('go').onclick = async () => {
+  const body = {location:{lat:+lat.value, lon:+lon.value}, radius_m:+radius.value,
+                question:document.getElementById('q').value, language:'en'};
+  const r = await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},
+                                body:JSON.stringify(body)});
+  const data = await r.json();
+  document.getElementById('warn').textContent =
+    data.needs_review ? 'Needs review: evidence is limited.' : '';
+  document.getElementById('out').textContent = JSON.stringify(data,null,2);
+};
+</script></body></html>
