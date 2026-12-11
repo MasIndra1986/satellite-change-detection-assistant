@@ -48,9 +48,15 @@ def water_geojson(water_mask, bbox):
     return {"type": "FeatureCollection", "features": features}
 
 
-def _chip_rgb(bands):
-    """False-colour chip (NIR, Red, Green) stretched 2-98th percentile."""
+def _chip_rgb(bands, water=None):
+    """False-colour chip (NIR, Red, Green) stretched 2-98th percentile.
+
+    Cloud/shadow-masked (NaN) pixels render mid-grey, never black, so
+    masked cloud cannot be mistaken for water. Detected water pixels
+    are overlaid blue when a water mask is supplied.
+    """
     chans = []
+    valid = None
     for name in ("nir", "red", "green"):
         arr = np.asarray(bands.get(name, np.zeros((8, 8))), dtype=np.float64)
         finite = arr[np.isfinite(arr)]
@@ -59,14 +65,23 @@ def _chip_rgb(bands):
             scaled = np.clip((arr - lo) / max(hi - lo, 1e-9), 0, 1)
         else:
             scaled = np.zeros_like(arr)
-        chans.append(np.where(np.isfinite(arr), scaled, 0.0))
-    return (np.dstack(chans) * 255).astype(np.uint8)
+        chans.append(scaled)
+        valid = np.isfinite(arr) if valid is None else valid & np.isfinite(arr)
+    rgb = np.dstack(chans) * 255
+    rgb[~valid] = (175, 175, 175)
+    if water is not None:
+        mask = np.asarray(water, dtype=bool)
+        if mask.shape == rgb.shape[:2]:
+            rgb[mask] = (0, 110, 255)
+    return rgb.astype(np.uint8)
 
 
-def write_png_chip(bands_before, bands_after, path):
-    """Side-by-side before/after PNG chip."""
+def write_png_chip(bands_before, bands_after, path,
+                   water_before=None, water_after=None):
+    """Side-by-side before/after PNG chip (grey = cloud-masked, blue = water)."""
     from PIL import Image
-    before, after = _chip_rgb(bands_before), _chip_rgb(bands_after)
+    before = _chip_rgb(bands_before, water_before)
+    after = _chip_rgb(bands_after, water_after)
     h = max(before.shape[0], after.shape[0])
     def pad(a):
         return np.pad(a, ((0, h - a.shape[0]), (0, 0), (0, 0)))
@@ -92,7 +107,8 @@ def write_outputs(record, outdir):
         p.write_text(json.dumps(gj))
         written[f"water_{label}_geojson"] = str(p)
     written["before_after_png"] = write_png_chip(
-        arrays["bands_before"], arrays["bands_after"], out / "before_after.png")
+        arrays["bands_before"], arrays["bands_after"], out / "before_after.png",
+        arrays.get("water_before"), arrays.get("water_after"))
     p = out / "answers.jsonl"
     with p.open("w") as fh:
         fh.write(json.dumps({

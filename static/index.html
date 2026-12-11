@@ -1,32 +1,84 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Satellite Change Detection Assistant</title>
-<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem}
-label{display:block;margin:.6rem 0}input,textarea{width:100%;padding:.5rem}
-button{padding:.6rem 1.2rem;margin-top:.6rem}pre{background:#111;color:#eee;padding:1rem;overflow:auto}
-.warn{color:#b45309;font-weight:600}</style></head>
-<body>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#0d1b2a;color:#f0f4f8}
+main{max-width:1180px;margin:0 auto;padding:28px 32px}
+h1{font-size:34px;margin:0 0 6px}.sub{color:#a0afbe;margin:0 0 20px;font-size:17px}
+.grid{display:grid;grid-template-columns:400px 1fr;gap:26px}
+label{display:block;margin:.55rem 0;color:#cfe3f5;font-size:15px}
+input,textarea{width:100%;padding:.55rem;border-radius:6px;border:1px solid #33506e;background:#12283d;color:#fff;font-size:16px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{padding:.8rem 1.6rem;margin-top:.8rem;background:#40c4ff;border:0;border-radius:8px;font-size:18px;font-weight:700;cursor:pointer;color:#06263a}
+.card{background:#12283d;border:1px solid #33506e;border-radius:12px;padding:20px;min-height:200px}
+#verdict{font-size:26px;font-weight:800;line-height:1.35}
+#detail{color:#cfe3f5;font-size:17px;line-height:1.5;margin-top:10px}
+#chip{width:100%;border-radius:8px;margin-top:14px;display:none}
+.labels{display:none;justify-content:space-between;color:#a0afbe;font-size:14px;margin-top:6px}
+pre{background:#08131f;color:#cfe3f5;padding:14px;overflow:auto;max-height:300px;border-radius:8px;font-size:13px}
+.warn{color:#ffb74d;font-weight:700}
+</style></head>
+<body><main>
 <h1>Satellite Change Detection Assistant</h1>
-<p>Evidence-first change indicators (MNDWI water, Sentinel-1 flood, NDVI, NDBI,
-dNBR, NDTI, NDCI). Real Sentinel-2/1 composites via Microsoft Planetary Computer;
-labelled SYNTHETIC fallback when offline. Barrier questions
-(dam/weir) return Present/Absent/Uncertain with a removal window.</p>
-<label>Latitude <input id="lat" type="number" step="any" value="-8.2192"></label>
-<label>Longitude <input id="lon" type="number" step="any" value="114.3691"></label>
-<label>Radius (m, 50-5000) <input id="radius" type="number" value="500" min="50" max="5000"></label>
-<label>Question <textarea id="q">Did flood water area increase after the event?</textarea></label>
+<p class="sub">Evidence-first answers from real Sentinel-1/2 imagery. Weak evidence returns <b>Uncertain</b> — never a guess.</p>
+<div class="grid">
+<section>
+<label>Latitude <input id="lat" type="number" step="any" value="48.5806"></label>
+<label>Longitude <input id="lon" type="number" step="any" value="-1.2326"></label>
+<label>Radius (m, 50–5000) <input id="radius" type="number" value="3000" min="50" max="5000"></label>
+<div class="row">
+<label>Before start <input id="bs" type="date" value="2016-06-01"></label>
+<label>Before end <input id="be" type="date" value="2016-09-30"></label>
+</div>
+<div class="row">
+<label>After start <input id="as" type="date" value="2022-06-01"></label>
+<label>After end <input id="ae" type="date" value="2022-09-30"></label>
+</div>
+<label>Question <textarea id="q" rows="2">Was the dam removed, and when?</textarea></label>
 <button id="go">Ask</button>
+</section>
+<section class="card">
+<div id="verdict">Ask a question to see computed satellite evidence.</div>
+<div id="detail"></div>
+<img id="chip" alt="Before and after satellite chip">
+<div class="labels" id="chiplabels"><span>BEFORE — blue: detected water</span><span>grey: cloud-masked · AFTER</span></div>
 <p id="warn" class="warn"></p>
-<pre id="out">Result will appear here.</pre>
+<details><summary>Full evidence (JSON)</summary><pre id="out">Result will appear here.</pre></details>
+</section>
+</div>
+</main>
 <script>
-document.getElementById('go').onclick = async () => {
-  const body = {location:{lat:+lat.value, lon:+lon.value}, radius_m:+radius.value,
-                question:document.getElementById('q').value, language:'en'};
-  const r = await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},
-                                body:JSON.stringify(body)});
-  const data = await r.json();
-  document.getElementById('warn').textContent =
-    data.needs_review ? 'Needs review: evidence is limited.' : '';
-  document.getElementById('out').textContent = JSON.stringify(data,null,2);
+const $=id=>document.getElementById(id);
+function humanWindow(w){
+  if(!w) return '';
+  const fmt=s=>{const[a,b]=s.split('..');const d=new Date(a+'T00:00:00');
+    return d.toLocaleString('en-US',{month:'long',year:'numeric'});};
+  return `Still present in ${fmt(w.after)}; gone by ${fmt(w.before_or_on)}.`;
+}
+$('go').onclick=async()=>{
+  $('verdict').textContent='Computing from Sentinel imagery…';
+  $('detail').textContent='';$('chip').style.display='none';$('chiplabels').style.display='none';
+  const body={location:{lat:+$('lat').value,lon:+$('lon').value},
+    radius_m:+$('radius').value,question:$('q').value,language:'en',
+    period_before:{start:$('bs').value,end:$('be').value},
+    period_after:{start:$('as').value,end:$('ae').value}};
+  const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body)});
+  const data=await r.json();
+  const b=data.barrier;
+  if(b){
+    $('verdict').textContent = b.status==='Absent' ? 'Barrier removed: Absent.'
+      : b.status==='Present' ? 'Barrier still present.' : 'Uncertain — evidence is too weak.';
+    $('detail').textContent = humanWindow(b.removal_window) +
+      ' Association in time is not proof of causality.';
+  } else {
+    $('verdict').textContent=data.answer;
+    $('detail').textContent='Computed from the indicators below; see full evidence.';
+  }
+  $('warn').textContent=data.needs_review?'Needs review: evidence is limited.':'';
+  $('out').textContent=JSON.stringify(data,null,2);
+  const chip=$('chip');
+  chip.onload=()=>{chip.style.display='block';$('chiplabels').style.display='flex';};
+  chip.src='/sites/'+data.site_id+'/chip';
 };
 </script></body></html>
