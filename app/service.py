@@ -16,7 +16,7 @@ import numpy as np
 from . import indices as ix
 from .barrier import assess_barrier, observation_from_water_mask
 from .models import Indicator
-from .raster import bbox_for, composite_period
+from .raster import bbox_for, composite_period, grid_size
 from .synthetic import synthetic_scene
 
 MIN_VALID_FRACTION = 0.60
@@ -55,7 +55,8 @@ def _period_bands(req, period, fallback_label):
                 bands[k] = synth[k]
             meta["synthetic_filled_bands"] = missing
             return bands, meta, ("real" if not missing else "partial")
-    bands = synthetic_scene(lat, lon, _period_label(period, fallback_label))
+    bands = synthetic_scene(lat, lon, _period_label(period, fallback_label),
+                            size=grid_size(req.radius_m))
     meta = {"sentinel-2-l2a": [], "sentinel-1-rtc": [],
             "grid_size": int(next(iter(bands.values())).shape[0]),
             "pixel_size_m": round(2 * req.radius_m / 64, 3),
@@ -136,6 +137,40 @@ def _request_key(req) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _osm_reach(req, bbox, shape, water_before, water_after, pixel_m):
+    """OSM reach masks (distance-to-centreline) + zone summary, or Nones.
+
+    Falls back (None masks -> labelled proxy) when a reach mask covers
+    <1% of the AOI: a degenerate centreline must not manufacture a
+    dry-downstream impoundment ratio.
+    """
+    zone_names = [z.name.lower() for z in req.zones]
+    if (req.location is None or any("upstream" in n for n in zone_names)
+            or any("downstream" in n for n in zone_names)):
+        return None, None, None, {}
+    from .reach import fetch_reaches, reach_masks
+    reach = fetch_reaches(req.location.lat, req.location.lon, req.radius_m)
+    if not reach:
+        return None, None, None, {}
+    up, down = reach_masks(reach, bbox, shape, req.location.lat, req.location.lon)
+    meta = {k: v for k, v in reach.items()
+            if not k.endswith(("_polygon", "_polyline_m"))}
+    if up is None or up.mean() < 0.01 or down.mean() < 0.01:
+        meta["reach_fallback"] = "degenerate reach mask (<1% AOI); proxy split used"
+        return meta, None, None, {}
+    meta["upstream_mask_fraction"] = round(float(up.mean()), 4)
+    meta["downstream_mask_fraction"] = round(float(down.mean()), 4)
+    meta["rasterization"] = "distance_to_centreline"
+    zones = {}
+    for name, mask in (("upstream_reach", up), ("downstream_reach", down)):
+        b = round(ix.area_ha(water_before & mask, pixel_m), 4)
+        a = round(ix.area_ha(water_after & mask, pixel_m), 4)
+        zones[name] = {"water_area_before_ha": b, "water_area_after_ha": a,
+                       "water_area_delta_ha": round(a-b, 4),
+                       "geometry": "osm_centreline_distance_buffer"}
+    return meta, up, down, zones
+
+
 def create_site(req) -> dict:
     cache_key = _request_key(req)
     with _lock:
@@ -155,8 +190,11 @@ def create_site(req) -> dict:
         after, meta_a, real_a = fut_a.result()
     if before["green"].shape != after["green"].shape:
         size = min(before["green"].shape[0], after["green"].shape[0])
-        before = {k: v[:size, :size] for k, v in before.items()}
-        after = {k: v[:size, :size] for k, v in after.items()}
+        def _cc(d):
+            return {k: v[(v.shape[0]-size)//2:(v.shape[0]-size)//2+size,
+                         (v.shape[1]-size)//2:(v.shape[1]-size)//2+size]
+                    for k, v in d.items()}
+        before, after = _cc(before), _cc(after)
     pixel_m = float(meta_b["pixel_size_m"]) if real_b != "synthetic" else float(meta_a["pixel_size_m"])
     idx_b, idx_a = _index_maps(before), _index_maps(after)
     dnbr_arr = ix.dnbr(idx_b["nbr"], idx_a["nbr"])
@@ -166,8 +204,8 @@ def create_site(req) -> dict:
     sar_thr, sar_cal = calibrate_threshold(
         np.concatenate([before["vv_db"].ravel(), after["vv_db"].ravel()]),
         SAR_FLOOD_THRESHOLD_DB, SAR_CAL_RANGE_DB)
-    water_b = np.isfinite(idx_b["mndwi"]) & (idx_b["mndwi"] > mndwi_thr)
-    water_a = np.isfinite(idx_a["mndwi"]) & (idx_a["mndwi"] > mndwi_thr)
+    water_b, rescue_b = ix.water_mask(before, idx_b["mndwi"], mndwi_thr)
+    water_a, rescue_a = ix.water_mask(after, idx_a["mndwi"], mndwi_thr)
 
     def entry(name, before_val, after_val, unit, valid_fraction):
         delta = None
@@ -196,7 +234,10 @@ def create_site(req) -> dict:
                                  exclude_mask=permanent_water),
             ix.sar_flood_area_ha(after["vv_db"], sar_thr, pixel_m,
                                  exclude_mask=permanent_water), "ha",
-            min(ix.valid_fraction(before["vv_db"]), ix.valid_fraction(after["vv_db"])))
+            0.0 if "vv_db" in (meta_b.get("synthetic_filled_bands", []) +
+                               meta_a.get("synthetic_filled_bands", []))
+            else min(ix.valid_fraction(before["vv_db"]),
+                     ix.valid_fraction(after["vv_db"])))
         flood_entry["gross_sar_water_before_ha"] = round(
             ix.sar_flood_area_ha(before["vv_db"], sar_thr, pixel_m), 4)
         flood_entry["gross_sar_water_after_ha"] = round(
@@ -212,23 +253,14 @@ def create_site(req) -> dict:
     if Indicator.dnbr in wanted:
         results["dnbr"] = entry("dnbr", 0.0, ix.mean_valid(dnbr_arr), "index",
                                 ix.valid_fraction(dnbr_arr))
-    reach_meta = None
-    zone_names = [z.name.lower() for z in req.zones]
-    if (req.location is not None
-            and not any("upstream" in n for n in zone_names)
-            and not any("downstream" in n for n in zone_names)):
-        from .models import Zone
-        from .reach import fetch_reaches
-        reach = fetch_reaches(lat, lon, req.radius_m)
-        if reach:
-            req = req.model_copy(update={"zones": list(req.zones) + [
-                Zone(name="upstream_reach", polygon=reach["upstream_polygon"]),
-                Zone(name="downstream_reach", polygon=reach["downstream_polygon"])]})
-            reach_meta = {k: v for k, v in reach.items()
-                          if not k.endswith("_polygon")}
     zones, zone_masks = _zone_aggregation(req, bbox, water_b, water_a, pixel_m)
-    up_mask = next((m for n, m in zone_masks.items() if "upstream" in n.lower()), None)
-    down_mask = next((m for n, m in zone_masks.items() if "downstream" in n.lower()), None)
+    reach_meta, osm_up, osm_down, reach_zones = _osm_reach(
+        req, bbox, water_b.shape, water_b, water_a, pixel_m)
+    zones.update(reach_zones)
+    up_mask = osm_up if osm_up is not None else next(
+        (m for n, m in zone_masks.items() if "upstream" in n.lower()), None)
+    down_mask = osm_down if osm_down is not None else next(
+        (m for n, m in zone_masks.items() if "downstream" in n.lower()), None)
     observations = [
         observation_from_water_mask(water_b, np.isfinite(idx_b["mndwi"]),
             _period_label(req.period_before, "before"), pixel_m, up_mask, down_mask),
@@ -253,7 +285,10 @@ def create_site(req) -> dict:
         "zones": zones, "reach": reach_meta, "data_source": data_source,
         "scenes": {"before": meta_b, "after": meta_a},
         "method": {
-            "mndwi": f"(Green-SWIR1)/(Green+SWIR1), water where MNDWI > {mndwi_thr}",
+            "mndwi": f"(Green-SWIR1)/(Green+SWIR1), water where MNDWI > {mndwi_thr} "
+                     f"OR AWEIsh>0 with NDVI<0.30 (shadow-water rescue, "
+                     f"{round(ix.area_ha(rescue_b, pixel_m),4)} ha before / "
+                     f"{round(ix.area_ha(rescue_a, pixel_m),4)} ha after)",
             "mndwi_threshold_calibration": mndwi_cal,
             "sentinel1_flood": (f"VV backscatter < {sar_thr} dB minus permanent "
                                 f"water reference layer (MNDWI water in both "
@@ -355,43 +390,43 @@ def analyse_periods(req, periods) -> dict:
     lat = req.location.lat if req.location else 0.0
     lon = req.location.lon if req.location else 0.0
     bbox = bbox_for(lat, lon, req.radius_m)
-    with ThreadPoolExecutor(max_workers=min(4, len(periods))) as pool:
+    with ThreadPoolExecutor(max_workers=min(3, len(periods))) as pool:
         fetched = list(pool.map(
             lambda p: _period_bands(req, p, _period_label(p, "period")), periods))
     size = min(b["green"].shape[0] for b, _, _ in fetched)
-    fetched = [({k: v[:size, :size] for k, v in b.items()}, m, r)
-               for b, m, r in fetched]
+    fetched = [({k: v[(v.shape[0]-size)//2:(v.shape[0]-size)//2+size,
+                      (v.shape[1]-size)//2:(v.shape[1]-size)//2+size]
+                 for k, v in b.items()}, m, r) for b, m, r in fetched]
     pixel_m = float(fetched[0][1]["pixel_size_m"])
     idx = [_index_maps(b) for b, _, _ in fetched]
-    real_idx = [i for i, (_, _, kind) in zip(idx, fetched) if kind == "real"]
+    real_idx = [i for i, (_, m, kind) in zip(idx, fetched)
+                if kind == "real" or (kind == "partial" and "green" not in
+                                       m.get("synthetic_filled_bands", []))]
     thr, cal = calibrate_threshold(
         np.concatenate([i["mndwi"].ravel() for i in (real_idx or idx)]),
         WATER_THRESHOLD, MNDWI_CAL_RANGE)
-    waters = [np.isfinite(i["mndwi"]) & (i["mndwi"] > thr) for i in idx]
-    reach_meta = None
-    zone_names = [z.name.lower() for z in req.zones]
-    if (req.location is not None
-            and not any("upstream" in n for n in zone_names)
-            and not any("downstream" in n for n in zone_names)):
-        from .models import Zone
-        from .reach import fetch_reaches
-        reach = fetch_reaches(lat, lon, req.radius_m)
-        if reach:
-            req = req.model_copy(update={"zones": list(req.zones) + [
-                Zone(name="upstream_reach", polygon=reach["upstream_polygon"]),
-                Zone(name="downstream_reach", polygon=reach["downstream_polygon"])]})
-            reach_meta = {k: v for k, v in reach.items()
-                          if not k.endswith("_polygon")}
+    waters = [ix.water_mask(b, i["mndwi"], thr)[0]
+              for b, i in zip((f[0] for f in fetched), idx)]
     _, zone_masks = _zone_aggregation(req, bbox, waters[0], waters[-1], pixel_m)
-    up_mask = next((m for n, m in zone_masks.items() if "upstream" in n.lower()), None)
-    down_mask = next((m for n, m in zone_masks.items() if "downstream" in n.lower()), None)
+    reach_meta, osm_up, osm_down, _ = _osm_reach(
+        req, bbox, waters[0].shape, waters[0], waters[-1], pixel_m)
+    up_mask = osm_up if osm_up is not None else next(
+        (m for n, m in zone_masks.items() if "upstream" in n.lower()), None)
+    down_mask = osm_down if osm_down is not None else next(
+        (m for n, m in zone_masks.items() if "downstream" in n.lower()), None)
     observations = []
-    for w, i, p, (_, _, kind) in zip(waters, idx, periods, fetched):
+    for w, i, p, (_, meta, kind) in zip(waters, idx, periods, fetched):
         obs = observation_from_water_mask(w, np.isfinite(i["mndwi"]),
                                           _period_label(p, "period"), pixel_m,
                                           up_mask, down_mask)
-        if kind != "real":
-            # Synthetic-filled period: never evidence for status/window.
+        optical_real = kind == "real" or (
+            kind == "partial" and not any(
+                b in meta.get("synthetic_filled_bands", [])
+                for b in ("green", "swir1", "blue", "nir", "red")))
+        if not optical_real:
+            # Synthetic-filled optical period: never evidence. A period
+            # missing only Sentinel-1 (partial) still carries real
+            # optical water evidence and stays usable.
             obs.update(valid_fraction=0.0, water_area_ha=None,
                        upstream_water_ha=None, downstream_water_ha=None,
                        impoundment_ratio=None, continuity=None,

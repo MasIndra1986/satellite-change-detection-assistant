@@ -80,10 +80,14 @@ formulas, barrier rules, failure cases: `docs/method-note.md`.
 - No personal credentials, API keys or private data are used or shipped.
 
 ## Development validation & submission
-- `scripts/development_sites.py` — ten development sites (8 documented
-  European removals, no-change control, insufficient-evidence case);
-  results in `outputs/development/` (summary + artefacts).
+- `scripts/development_sites.py` — ten development sites (7 documented
+  European removals, 1 partial removal, no-change control,
+  insufficient-evidence case); results in `outputs/development/`
+  (summary + artefacts). Stage 5: before Present 3/7, final Absent 5/7.
 - `scripts/benchmark.py` — cold vs cached two-period timing
   (`outputs/benchmark.json`).
 - `scripts/make_submission.py` — builds `dist/*.zip` submission bundle.
 - `docs/demo-video-script.md` — ≤5-minute demo narration + checklist.
+- `docs/demo-video.mp4` — rendered demo video (English TTS narration,
+  burned-in captions; built by `scripts/make_demo_video.py` from real
+  artefacts). Public link to be added here at upload/submit time.

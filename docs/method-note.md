@@ -153,3 +153,34 @@ COG reads are semaphore-bounded and scenes/bands/periods run in
 parallel. Measured two-period questions (`scripts/benchmark.py`,
 `outputs/benchmark.json`): cold within the 180 s budget, cached
 effectively instant (≤ 15 s budget).
+
+## 12. Stage-5 additions
+**Shadow-water rescue.** Optical water is MNDWI above the calibrated
+threshold OR AWEIsh (Feyisa et al. 2014: Blue + 2.5·Green −
+1.5·(NIR+SWIR1) − 0.25·SWIR2) > 0 with NDVI < 0.30. AWEIsh keeps water
+in topographic/tree shadow (steep gorges, small tree-lined lakes)
+separable where MNDWI drops below threshold; the NDVI guard stops
+shadowed forest being promoted to water. Rescued hectares are reported
+in the evidence method string.
+**Centreline-distance reaches.** Reach masks are rasterised by
+distance to the OSM centreline segments, not polygon fill: buffered
+polygons around meandering centrelines self-intersect and ray-casting
+dropped whole downstream lobes (downstream water exactly 0 ha at sites
+with a clear downstream river). Degenerate masks (<1% of AOI) fall back
+to the labelled proxy split.
+**Partial periods.** A period missing only Sentinel-1 (or other
+non-optical bands) keeps its real optical water evidence in time-series
+assessment; only synthetic-filled optical periods are excluded. The
+Sentinel-1 flood indicator is marked insufficient_data when VV was
+synthetic-filled. Synthetic fallback scenes are generated at the real
+grid size (a 64 px synthetic period previously centre-cropped real
+512 px composites to a corner).
+**Validation (stage 5).** Ten sites: 7 full removals, 1 partial removal
+(Garlogie, centre only — impoundment legitimately remains Present),
+1 no-change control (Present), 1 sub-pixel insufficient case
+(Uncertain). Full removals: before Present 3/7, final Absent 5/7,
+Uncertain 22/37 observations. Tikkurila and Yecla de Yeltes now reach
+Absent; Inturia (staged, gorge) and Salantai (small) remain Uncertain.
+Yecla's 2020 wet-season composite shows an anomalous 45 ha water spike
+(flood/other water in AOI) — flagged here, not hidden; its final
+Absent rests on the last usable observation plus needs_review.

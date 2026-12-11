@@ -50,6 +50,37 @@ def ndti(red, green):
     return _norm_diff(red, green)
 
 
+def aweish(blue, green, nir, swir1, swir2):
+    """AWEIsh (Feyisa et al. 2014), shadow-oriented water index.
+
+    Blue + 2.5*Green - 1.5*(NIR+SWIR1) - 0.25*SWIR2. Designed to keep
+    water in topographic/building shadow (steep gorges, tree-lined small
+    lakes) separable where MNDWI alone drops below threshold; water > 0.
+    """
+    vals=[np.asarray(x,dtype=np.float64) for x in (blue,green,nir,swir1,swir2)]
+    out=vals[0]+2.5*vals[1]-1.5*(vals[2]+vals[3])-0.25*vals[4]
+    valid=np.ones(out.shape,bool)
+    for v in vals: valid &= np.isfinite(v)
+    return np.where(valid,out,np.nan)
+
+
+def water_mask(bands, mndwi_arr, threshold=0.0):
+    """Optical water: MNDWI rule OR shadow-water AWEIsh rescue.
+
+    Rescue requires AWEIsh > 0 AND NDVI < 0.30, so bright vegetation /
+    shadowed forest (high NDVI) is not promoted to water. Returns
+    (mask, rescue_mask) so evidence can report rescued hectares.
+    """
+    base=np.isfinite(mndwi_arr)&(mndwi_arr>threshold)
+    try:
+        aw=aweish(bands["blue"],bands["green"],bands["nir"],bands["swir1"],bands["swir2"])
+        veg=ndvi(bands["nir"],bands["red"])
+        rescue=np.isfinite(aw)&(aw>0)&np.isfinite(veg)&(veg<0.30)&~base
+    except KeyError:
+        rescue=np.zeros_like(base)
+    return base|rescue, rescue
+
+
 def ndci(red_edge, red):
     """Normalized Difference Chlorophyll Index: (RedEdge-Red)/(RedEdge+Red)."""
     return _norm_diff(red_edge, red)

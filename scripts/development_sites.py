@@ -22,7 +22,7 @@ from app.outputs import write_outputs       # noqa: E402
 from app.barrier import assess_barrier      # noqa: E402
 from app.service import analyse_periods, create_site  # noqa: E402
 
-VERSION = "stage4"
+VERSION = "stage5"
 S = lambda y: (f"{y}-06-01", f"{y}-09-30")          # summer window
 W = lambda y: (f"{y}-01-01", f"{y}-04-30")          # wet/winter window
 
@@ -65,7 +65,7 @@ SITES = [
          periods=[S(2020), S(2021), S(2023), S(2024)],
          source="https://damremoval.eu/removal-of-salantai-dam/"),
     dict(name="garlogie-uk", label="Garlogie Dam, Leuchar Burn, Scotland UK",
-         kind="removal", lat=57.14530, lon=-2.35959, radius_m=1000,
+         kind="partial_removal", lat=57.14530, lon=-2.35959, radius_m=1000,
          recorded_removal="2023-08-01/2023-10-03 (partial: centre removed)",
          periods=[S(2022), S(2024), S(2025)],
          source="https://www.sepa.org.uk/news/2023/river-dee-revived-after-one-of-scotlands-biggest-ever-dam-removals/"),
@@ -82,6 +82,9 @@ SITES = [
 ]
 
 EXPECTED = {"removal": ("Present", "Absent"),
+            # Partial removal (centre only, sides retained): impoundment
+            # legitimately remains, so Present is the correct final read.
+            "partial_removal": ("Present", "Present"),
             "no_change": ("Present", "Present"),
             "insufficient": ("Uncertain", "Uncertain")}
 
@@ -146,7 +149,7 @@ def main():
     out_root.mkdir(parents=True, exist_ok=True)
     wanted = sys.argv[1:] or [s["name"] for s in SITES]
     todo = [s for s in SITES if s["name"] in wanted]
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda s: run_site(s, out_root), todo))
     done = {r["name"] for r in results}
     for site in SITES:
@@ -166,7 +169,8 @@ def main():
     total_obs = sum(len(r["observations"]) for r in results)
     lines = ["# Development-site validation (honest summary)", "",
              f"Sites: {len(results)} ({n} documented European barrier removals, "
-             "1 no-change control, 1 insufficient-evidence case) across "
+             "1 partial removal, 1 no-change control, "
+             "1 insufficient-evidence case) across "
              "France, Estonia, Spain, Finland, Lithuania, UK, Denmark. "
              "Denser same-season time series per site; reach polygons from "
              "the OSM waterway centreline where available.", "",

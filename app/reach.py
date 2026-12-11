@@ -82,6 +82,7 @@ def reaches_from_way(geometry, lat, lon, radius_m):
     if not up_poly or not down_poly:
         return None
     return {"upstream_polygon": up_poly, "downstream_polygon": down_poly,
+            "upstream_polyline_m": upstream, "downstream_polyline_m": downstream,
             "centreline_distance_m": round(dist, 1),
             "buffer_half_width_m": half,
             "upstream_points": len(upstream), "downstream_points": len(downstream)}
@@ -193,3 +194,43 @@ def fetch_reaches(lat, lon, radius_m):
             continue
     _cache[key] = result
     return result
+
+
+def _segment_distance(px, py, a, b):
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    seg2 = dx*dx + dy*dy or 1.0
+    t = max(0.0, min(1.0, ((px-a[0])*dx + (py-a[1])*dy)/seg2))
+    return ((px-(a[0]+t*dx))**2 + (py-(a[1]+t*dy))**2) ** 0.5
+
+
+def reach_masks(reach, bbox, shape, lat, lon):
+    """Rasterise reaches by distance-to-centreline, not polygon fill.
+
+    Buffered polygons around a meandering centreline self-intersect and
+    ray-casting then drops whole downstream lobes (observed: downstream
+    water exactly 0 ha at sites with a clear downstream river). Distance
+    to the polyline segments is robust to bends. Returns
+    (upstream_mask, downstream_mask) or (None, None).
+    """
+    import numpy as np
+    up_line = reach.get("upstream_polyline_m")
+    down_line = reach.get("downstream_polyline_m")
+    if not up_line or not down_line:
+        return None, None
+    h, w = shape
+    xs = bbox[0] + (np.arange(w)+0.5)*(bbox[2]-bbox[0])/w
+    ys = bbox[3] - (np.arange(h)+0.5)*(bbox[3]-bbox[1])/h
+    xx, yy = np.meshgrid(xs, ys)
+    px = (xx-lon)*111_320.0*math.cos(math.radians(lat))
+    py = (yy-lat)*111_320.0
+    half = reach.get("buffer_half_width_m", 150.0)
+    def mask_for(line):
+        d = np.full(shape, np.inf)
+        for a, b in zip(line, line[1:]):
+            # vectorised point-segment distance per segment
+            dx, dy = b[0]-a[0], b[1]-a[1]
+            seg2 = dx*dx+dy*dy or 1.0
+            t = np.clip(((px-a[0])*dx+(py-a[1])*dy)/seg2, 0.0, 1.0)
+            d = np.minimum(d, np.hypot(px-(a[0]+t*dx), py-(a[1]+t*dy)))
+        return d <= half
+    return mask_for(up_line), mask_for(down_line)

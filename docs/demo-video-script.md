@@ -11,7 +11,7 @@ No credentials on screen. Narration in English, burned-in captions.
 | 1:40–2:30 | Before/after chip + indicator table | "MNDWI water area drops as the reservoir drains. Sentinel-1 flood area is reported minus permanent water, so the river itself is not counted as flood. Every number shows its valid-pixel fraction." |
 | 2:30–3:20 | Barrier panel: observations, status, removal window | "Barrier status comes from channel continuity and the upstream/downstream impoundment ratio. Present before, Absent after, with the removal window between the observations. Association is reported separately from causality — imagery alone cannot prove cause." |
 | 3:20–4:00 | Evidence JSON: scene IDs, thresholds, limitations; outputs folder COG/GeoJSON/PNG/JSONL | "Every answer carries its evidence: scene IDs, thresholds with their calibration diagnostics, method, and limitations. Outputs are COG rasters, GeoJSON water polygons, a before/after PNG and JSONL answers." |
-| 4:00–4:30 | Development summary table; tests passing | "On five documented European removals we report accuracy honestly, including Uncertain results. Twenty-four automated tests cover the indices, the bimodality gate, flood-minus-permanent-water, the API and the barrier logic. No hard-coded answers anywhere." |
+| 4:00–4:30 | Development summary table; tests passing | "On ten development sites we report accuracy honestly, including Uncertain results. Thirty-five automated tests cover the indices, the bimodality gate, flood-minus-permanent-water, the API and the barrier logic. No hard-coded answers anywhere." |
 
 ## Recording checklist
 - [ ] Fresh `docker compose up --build`; viewer at http://localhost:8000
