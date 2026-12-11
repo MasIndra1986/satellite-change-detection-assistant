@@ -52,7 +52,7 @@ def main():
                     "Method note: docs/method-note.md\n"
                     "Development validation: outputs/development/summary.md\n"
                     "Demo video script: docs/demo-video-script.md "
-                    "(video link to be added in README before submit)\n"
+                    "Demo video: https://youtu.be/E9u_1dsENgg\n"
                     "No credentials or API keys are included or required.\n")
         count += 1
     print(f"{OUT}  files={count}  bytes={OUT.stat().st_size}")

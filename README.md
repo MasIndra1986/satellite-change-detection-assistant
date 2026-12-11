@@ -90,4 +90,4 @@ formulas, barrier rules, failure cases: `docs/method-note.md`.
 - `docs/demo-video-script.md` — ≤5-minute demo narration + checklist.
 - `docs/demo-video.mp4` — rendered demo video (English TTS narration,
   burned-in captions; built by `scripts/make_demo_video.py` from real
-  artefacts). Public link to be added here at upload/submit time.
+  artefacts). Public link: https://youtu.be/E9u_1dsENgg
