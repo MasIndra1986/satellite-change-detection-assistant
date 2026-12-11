@@ -58,7 +58,8 @@ formulas, barrier rules, failure cases: `docs/method-note.md`.
 
 - `app/indices.py` — index math from band arrays (unit-tested)
 - `app/raster.py` — STAC search, SAS signing, COG AOI reads, compositing
-- `app/barrier.py` — barrier presence/removal logic
+- `app/barrier.py` — barrier presence/removal logic (channel continuity)
+- `app/reach.py` — upstream/downstream reach polygons from OSM centrelines
 - `app/outputs.py` — COG / GeoJSON / PNG / JSONL writers
 - `app/synthetic.py` — labelled synthetic scene generator (offline fallback)
 - `app/service.py` — analysis + evidence-first answering
@@ -72,12 +73,17 @@ formulas, barrier rules, failure cases: `docs/method-note.md`.
   accessed via **Microsoft Planetary Computer** (STAC API + SAS token
   endpoint), subject to the Planetary Computer terms of use. Scene IDs
   used for each analysis are listed in the evidence payload.
+- **OpenStreetMap** waterway centrelines for reach polygons:
+  © OpenStreetMap contributors, ODbL.
 - **Libraries**: FastAPI, Uvicorn, Pydantic, NumPy, httpx, rasterio/GDAL,
   Pillow — all open source (MIT/BSD/Apache/X11-style licences).
 - No personal credentials, API keys or private data are used or shipped.
 
 ## Development validation & submission
-- `scripts/development_sites.py` — five documented European barrier
-  removals; results in `outputs/development/` (summary + artefacts).
+- `scripts/development_sites.py` — ten development sites (8 documented
+  European removals, no-change control, insufficient-evidence case);
+  results in `outputs/development/` (summary + artefacts).
+- `scripts/benchmark.py` — cold vs cached two-period timing
+  (`outputs/benchmark.json`).
 - `scripts/make_submission.py` — builds `dist/*.zip` submission bundle.
 - `docs/demo-video-script.md` — ≤5-minute demo narration + checklist.

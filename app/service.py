@@ -11,6 +11,7 @@ Insufficient valid data => Uncertain + needs_review. No hard-coded answers.
 from __future__ import annotations
 import hashlib
 import threading
+import time
 import numpy as np
 from . import indices as ix
 from .barrier import assess_barrier, observation_from_water_mask
@@ -25,6 +26,7 @@ MNDWI_CAL_RANGE = (-0.10, 0.30)
 SAR_CAL_RANGE_DB = (-20.0, -14.0)
 
 _sites: dict[str, dict] = {}
+_result_cache: dict[str, dict] = {}
 _lock = threading.Lock()
 
 
@@ -129,7 +131,18 @@ def _zone_aggregation(req, bbox, water_before, water_after, pixel_m):
     return zones, masks
 
 
+def _request_key(req) -> str:
+    raw = req.model_dump_json()
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 def create_site(req) -> dict:
+    cache_key = _request_key(req)
+    with _lock:
+        cached = _result_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    started = time.time()
     site_id = _site_key(req)
     lat = req.location.lat if req.location else None
     lon = req.location.lon if req.location else None
@@ -199,6 +212,20 @@ def create_site(req) -> dict:
     if Indicator.dnbr in wanted:
         results["dnbr"] = entry("dnbr", 0.0, ix.mean_valid(dnbr_arr), "index",
                                 ix.valid_fraction(dnbr_arr))
+    reach_meta = None
+    zone_names = [z.name.lower() for z in req.zones]
+    if (req.location is not None
+            and not any("upstream" in n for n in zone_names)
+            and not any("downstream" in n for n in zone_names)):
+        from .models import Zone
+        from .reach import fetch_reaches
+        reach = fetch_reaches(lat, lon, req.radius_m)
+        if reach:
+            req = req.model_copy(update={"zones": list(req.zones) + [
+                Zone(name="upstream_reach", polygon=reach["upstream_polygon"]),
+                Zone(name="downstream_reach", polygon=reach["downstream_polygon"])]})
+            reach_meta = {k: v for k, v in reach.items()
+                          if not k.endswith("_polygon")}
     zones, zone_masks = _zone_aggregation(req, bbox, water_b, water_a, pixel_m)
     up_mask = next((m for n, m in zone_masks.items() if "upstream" in n.lower()), None)
     down_mask = next((m for n, m in zone_masks.items() if "downstream" in n.lower()), None)
@@ -223,7 +250,7 @@ def create_site(req) -> dict:
         "site_id": site_id, "location": {"lat": lat, "lon": lon}, "bbox": bbox,
         "radius_m": req.radius_m,
         "event_date": req.event_date.isoformat() if req.event_date else None,
-        "zones": zones, "data_source": data_source,
+        "zones": zones, "reach": reach_meta, "data_source": data_source,
         "scenes": {"before": meta_b, "after": meta_a},
         "method": {
             "mndwi": f"(Green-SWIR1)/(Green+SWIR1), water where MNDWI > {mndwi_thr}",
@@ -256,8 +283,10 @@ def create_site(req) -> dict:
               "arrays": {"bands_before": before, "bands_after": after,
                          "mndwi_before": idx_b["mndwi"], "mndwi_after": idx_a["mndwi"],
                          "water_before": water_b, "water_after": water_a}}
+    record["evidence"]["compute_seconds"] = round(time.time() - started, 2)
     with _lock:
         _sites[site_id] = record
+        _result_cache[cache_key] = record
     return record
 
 
@@ -312,3 +341,73 @@ def answer_question(record: dict, question: str, language: str = "en") -> dict:
             "needs_review": record["evidence"]["needs_review"],
             "confidence": "medium" if record["evidence"]["needs_review"] else "high",
             "evidence": record["evidence"], "indicators_used": usable}
+
+
+def analyse_periods(req, periods) -> dict:
+    """Barrier observations over a denser time series of periods.
+
+    Same evidence rules as create_site: real composites when available,
+    pooled bimodality-gated threshold calibration across all periods,
+    OSM reach polygons when no upstream/downstream zones are supplied.
+    Returns observations + assess_barrier verdict + per-period scenes.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    lat = req.location.lat if req.location else 0.0
+    lon = req.location.lon if req.location else 0.0
+    bbox = bbox_for(lat, lon, req.radius_m)
+    with ThreadPoolExecutor(max_workers=min(4, len(periods))) as pool:
+        fetched = list(pool.map(
+            lambda p: _period_bands(req, p, _period_label(p, "period")), periods))
+    size = min(b["green"].shape[0] for b, _, _ in fetched)
+    fetched = [({k: v[:size, :size] for k, v in b.items()}, m, r)
+               for b, m, r in fetched]
+    pixel_m = float(fetched[0][1]["pixel_size_m"])
+    idx = [_index_maps(b) for b, _, _ in fetched]
+    real_idx = [i for i, (_, _, kind) in zip(idx, fetched) if kind == "real"]
+    thr, cal = calibrate_threshold(
+        np.concatenate([i["mndwi"].ravel() for i in (real_idx or idx)]),
+        WATER_THRESHOLD, MNDWI_CAL_RANGE)
+    waters = [np.isfinite(i["mndwi"]) & (i["mndwi"] > thr) for i in idx]
+    reach_meta = None
+    zone_names = [z.name.lower() for z in req.zones]
+    if (req.location is not None
+            and not any("upstream" in n for n in zone_names)
+            and not any("downstream" in n for n in zone_names)):
+        from .models import Zone
+        from .reach import fetch_reaches
+        reach = fetch_reaches(lat, lon, req.radius_m)
+        if reach:
+            req = req.model_copy(update={"zones": list(req.zones) + [
+                Zone(name="upstream_reach", polygon=reach["upstream_polygon"]),
+                Zone(name="downstream_reach", polygon=reach["downstream_polygon"])]})
+            reach_meta = {k: v for k, v in reach.items()
+                          if not k.endswith("_polygon")}
+    _, zone_masks = _zone_aggregation(req, bbox, waters[0], waters[-1], pixel_m)
+    up_mask = next((m for n, m in zone_masks.items() if "upstream" in n.lower()), None)
+    down_mask = next((m for n, m in zone_masks.items() if "downstream" in n.lower()), None)
+    observations = []
+    for w, i, p, (_, _, kind) in zip(waters, idx, periods, fetched):
+        obs = observation_from_water_mask(w, np.isfinite(i["mndwi"]),
+                                          _period_label(p, "period"), pixel_m,
+                                          up_mask, down_mask)
+        if kind != "real":
+            # Synthetic-filled period: never evidence for status/window.
+            obs.update(valid_fraction=0.0, water_area_ha=None,
+                       upstream_water_ha=None, downstream_water_ha=None,
+                       impoundment_ratio=None, continuity=None,
+                       data_kind=kind)
+        observations.append(obs)
+    kinds = [r for _, _, r in fetched]
+    return {
+        "observations": observations,
+        "barrier": assess_barrier([dict(o) for o in observations]),
+        "mndwi_threshold": thr, "threshold_calibration": cal,
+        "reach": reach_meta,
+        "data_source": ("REAL" if all(k == "real" for k in kinds)
+                        else "PARTIAL/SYNTHETIC: " + ",".join(kinds)),
+        "scenes": [{"period": _period_label(p, "period"),
+                    "sentinel-2-l2a": [s.get("id") for s in m["sentinel-2-l2a"]],
+                    "sentinel-1-rtc": [s.get("id") for s in m["sentinel-1-rtc"]]}
+                   for p, (_, m, _) in zip(periods, fetched)],
+        "water_area_ha": [o["water_area_ha"] for o in observations],
+    }

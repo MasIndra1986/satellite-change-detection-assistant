@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "dist" / "satellite-change-detection-assistant.zip"
 INCLUDE_DIRS = ["app", "static", "tests", "docs", "scripts",
                 "outputs/development"]
+INCLUDE_EXTRA = ["outputs/benchmark.json"]
 INCLUDE_FILES = ["README.md", "Dockerfile", "docker-compose.yml",
                  "requirements.txt", "requirements-dev.txt", ".env.example",
                  ".gitignore"]
@@ -31,6 +32,10 @@ def main():
     count = 0
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as zf:
         for name in INCLUDE_FILES:
+            p = ROOT / name
+            if p.exists():
+                zf.write(p, name); count += 1
+        for name in INCLUDE_EXTRA:
             p = ROOT / name
             if p.exists():
                 zf.write(p, name); count += 1

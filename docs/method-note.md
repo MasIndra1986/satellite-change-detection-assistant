@@ -119,3 +119,37 @@ documented European removals (Vezins FR, Sindi EE, Yecla de Yeltes ES,
 Tikkurila FI, Inturia ES) is in `outputs/development/summary.md` with
 per-site COG/GeoJSON/PNG/JSONL artefacts; Uncertain outcomes are counted
 as not-correct, never hidden.
+
+## 11. Stage-4 additions
+**Channel continuity.** Continuity is now measured along the channel:
+water pixels are projected onto the water mask's principal (flow) axis
+and continuity is the fraction of along-axis bins through the site that
+contain water in the channel corridor. The earlier whole-transect water
+fraction read ~0.02 for any narrow river and could never signal Absent.
+Present = impoundment ratio ≥ 1.8 with continuity ≤ 0.75 (a reservoir
+itself fills along-channel bins); Absent = continuity ≥ 0.70 with
+impoundment ≤ 1.4. Removal signals also fire on impoundment collapse
+(upstream-reach water loss ≥ 80% with total water loss ≥ 30%).
+**Reach polygons.** When no upstream/downstream zones are supplied,
+reaches are derived generically from the nearest OpenStreetMap waterway
+centreline (official OSM API map call, Overpass mirrors as fallback;
+ways stitched across segments, split at the site, buffered 75–300 m;
+© OpenStreetMap contributors, ODbL). Caller zones still win; the
+principal-axis proxy remains the labelled fallback.
+**Denser time series.** `analyse_periods` evaluates 2–5 same-season
+periods per site with pooled threshold calibration; synthetic-filled
+periods are excluded from calibration and marked insufficient, never
+used as evidence. Wet-season windows are used where summer reservoirs
+run dry (Yecla de Yeltes).
+**Validation.** Ten development sites (8 documented removals across
+France, Estonia, Spain, Finland, Lithuania, UK; 1 no-change control in
+Denmark; 1 sub-pixel insufficient-evidence weir in England):
+before-period Present 5/8, final Absent 3/8, Uncertain 21/37
+observations; the no-change control stayed Present and the
+insufficient case stayed Uncertain. Small/staged/partial removals
+remain hard at 10 m — see `outputs/development/summary.md`.
+**Speed.** Composites and whole-question results are cached in memory;
+COG reads are semaphore-bounded and scenes/bands/periods run in
+parallel. Measured two-period questions (`scripts/benchmark.py`,
+`outputs/benchmark.json`): cold within the 180 s budget, cached
+effectively instant (≤ 15 s budget).

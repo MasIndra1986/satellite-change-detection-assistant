@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import threading
 import time
 import numpy as np
 
@@ -28,6 +29,10 @@ S2_BANDS = {"B02": "blue", "B03": "green", "B04": "red", "B05": "red_edge",
 SCL_INVALID = (0, 1, 3, 8, 9, 10, 11)
 
 _token_cache: dict[tuple[str, str], tuple[str, float]] = {}
+_composite_cache: dict[tuple, tuple] = {}
+# Bound concurrent COG reads across all nesting levels (periods x scenes
+# x bands); unbounded fan-out makes GDAL/HTTP reads fail en masse.
+_READ_SEM = threading.Semaphore(12)
 
 
 def offline() -> bool:
@@ -102,11 +107,15 @@ def read_aoi(href, lat, lon, radius_m, size, scale=1.0, offset=0.0):
 
     Returns float64 array with NaN for nodata / outside coverage.
     """
+    with _READ_SEM:
+        return _read_aoi_locked(href, lat, lon, radius_m, size, scale, offset)
+
+
+def _read_aoi_locked(href, lat, lon, radius_m, size, scale=1.0, offset=0.0):
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.warp import transform_bounds
     from rasterio.windows import from_bounds
-
     bbox = bbox_for(lat, lon, radius_m)
     gdal_opts = dict(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", VSI_CACHE="TRUE", VSI_CACHE_SIZE=67108864, GDAL_CACHEMAX=256,
                      CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif,.tiff,.TIF,.TIFF,.jp2",
@@ -181,56 +190,87 @@ def median_composite(scenes: list[dict]) -> dict:
     return out
 
 
+def _s2_composite(lat, lon, radius_m, period, size, max_s2):
+    items = search_items("sentinel-2-l2a", lat, lon, radius_m, period,
+                         limit=max_s2 * 2, max_cloud=60)
+    def _contains(f):
+        b = f.get("bbox") or [0, 0, 0, 0]
+        return b[0] <= lon <= b[2] and b[1] <= lat <= b[3]
+    items = [f for f in items if _contains(f)] or items
+    items.sort(key=lambda f: f["properties"].get("eo:cloud_cover", 100))
+    chosen = items[:max_s2]
+    from concurrent.futures import ThreadPoolExecutor
+    def _one(item):
+        for attempt in range(2):
+            try:
+                return item, _s2_scene_bands(item, lat, lon, radius_m, size)
+            except Exception:
+                if attempt == 1:
+                    return item, None
+    scenes, meta = [], []
+    with ThreadPoolExecutor(max_workers=max(1, len(chosen))) as pool:
+        for item, bands in pool.map(_one, chosen):
+            if bands is not None:
+                scenes.append(bands)
+                meta.append({"id": item["id"],
+                             "datetime": item["properties"].get("datetime"),
+                             "cloud_cover": item["properties"].get("eo:cloud_cover")})
+    return (median_composite(scenes) if scenes else {}), meta
+
+
+def _s1_composite(lat, lon, radius_m, period, size, max_s1):
+    items = search_items("sentinel-1-rtc", lat, lon, radius_m, period,
+                         limit=max_s1)
+    from concurrent.futures import ThreadPoolExecutor
+    def _one(item):
+        for attempt in range(2):
+            try:
+                return item, {"vv_db": _s1_scene_vv_db(item, lat, lon, radius_m, size)}
+            except Exception:
+                if attempt == 1:
+                    return item, None
+    scenes, meta = [], []
+    with ThreadPoolExecutor(max_workers=max(1, len(items))) as pool:
+        for item, bands in pool.map(_one, items):
+            if bands is not None:
+                scenes.append(bands)
+                meta.append({"id": item["id"],
+                             "datetime": item["properties"].get("datetime")})
+    return (median_composite(scenes) if scenes else {}), meta
+
+
 def composite_period(lat, lon, radius_m, period, max_s2=3, max_s1=2):
     """Real before/after band composite for one period, or None.
 
     Returns (bands, meta). bands keys match synthetic_scene() so the rest
-    of the pipeline is identical for real and demo data.
+    of the pipeline is identical for real and demo data. Results are
+    cached in memory: a repeat (cached) two-period question reuses the
+    composites instead of re-reading COGs.
     """
     if offline():
         return None
+    key = (round(lat, 5), round(lon, 5), radius_m,
+           period.start.isoformat() if period else None,
+           period.end.isoformat() if period else None, max_s2, max_s1)
+    if key in _composite_cache:
+        return _composite_cache[key]
     size = grid_size(radius_m)
     meta = {"sentinel-2-l2a": [], "sentinel-1-rtc": [], "grid_size": size,
             "pixel_size_m": round(2 * radius_m / size, 3)}
     bands: dict = {}
-    try:
-        items = search_items("sentinel-2-l2a", lat, lon, radius_m, period,
-                             limit=max_s2 * 2, max_cloud=60)
-        def _contains(f):
-            b = f.get("bbox") or [0, 0, 0, 0]
-            return b[0] <= lon <= b[2] and b[1] <= lat <= b[3]
-        items = [f for f in items if _contains(f)] or items
-        items.sort(key=lambda f: f["properties"].get("eo:cloud_cover", 100))
-        scenes = []
-        for item in items[:max_s2]:
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_s2 = pool.submit(_s2_composite, lat, lon, radius_m, period, size, max_s2)
+        fut_s1 = pool.submit(_s1_composite, lat, lon, radius_m, period, size, max_s1)
+        for fut, meta_key in ((fut_s2, "sentinel-2-l2a"), (fut_s1, "sentinel-1-rtc")):
             try:
-                scenes.append(_s2_scene_bands(item, lat, lon, radius_m, size))
-                meta["sentinel-2-l2a"].append({
-                    "id": item["id"],
-                    "datetime": item["properties"].get("datetime"),
-                    "cloud_cover": item["properties"].get("eo:cloud_cover")})
+                comp, comp_meta = fut.result()
+                bands.update(comp)
+                meta[meta_key] = comp_meta
             except Exception:
-                continue
-        if scenes:
-            bands.update(median_composite(scenes))
-    except Exception:
-        pass
-    try:
-        items = search_items("sentinel-1-rtc", lat, lon, radius_m, period,
-                             limit=max_s1)
-        vv = []
-        for item in items:
-            try:
-                vv.append({"vv_db": _s1_scene_vv_db(item, lat, lon, radius_m, size)})
-                meta["sentinel-1-rtc"].append({
-                    "id": item["id"],
-                    "datetime": item["properties"].get("datetime")})
-            except Exception:
-                continue
-        if vv:
-            bands.update(median_composite(vv))
-    except Exception:
-        pass
+                pass
     if "green" not in bands and "vv_db" not in bands:
         return None
-    return bands, meta
+    result = (bands, meta)
+    _composite_cache[key] = result
+    return result
