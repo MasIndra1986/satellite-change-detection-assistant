@@ -2,13 +2,19 @@
 
 Slides are rendered with Pillow (title, viewer, before/after chips from
 outputs/development, evidence JSON excerpt, validation table, tests).
-Narration is synthesised with ffmpeg's flite filter; captions are burned
+Narration is synthesised with Piper TTS (en_US-lessac-medium, a clear
+natural en-US voice; flite was replaced after review found it muffled),
+then loudness-normalised with ffmpeg loudnorm (two-pass, I=-16 LUFS,
+TP=-1.5 dB) so speech is loud and intelligible. Captions are burned
 into each slide. Output: docs/demo-video.mp4 (link added at upload time).
-Run: python3 scripts/make_demo_video.py
+Run: PYTHONPATH=~/workspace/tools/pylibs python3 scripts/make_demo_video.py
+Voice model: $PIPER_VOICE or ~/workspace/tools/piper-voices/en_US-lessac-medium.onnx
 """
 from __future__ import annotations
 import json
+import os
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -138,9 +144,19 @@ def main():
         png = WORK / f"seg{i}.png"
         slide(title, body, narration, image).save(png)
         wav = WORK / f"seg{i}.wav"
-        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i",
-                        f"flite=text='{narration.replace(chr(39),'').replace(':','\\:')}':voice=slt",
-                        str(wav)], check=True, capture_output=True)
+        voice = os.environ.get(
+            "PIPER_VOICE",
+            str(Path.home() / "workspace/tools/piper-voices/en_US-lessac-medium.onnx"))
+        env = dict(os.environ)
+        pylibs = str(Path.home() / "workspace/tools/pylibs")
+        env["PYTHONPATH"] = pylibs + os.pathsep + env.get("PYTHONPATH", "")
+        # Calm explaining tempo: length-scale 1.18 = ~18% slower than
+        # normal, 0.55 s silence after each sentence, word by word clear.
+        subprocess.run([sys.executable, "-m", "piper", "-m", voice,
+                        "--length-scale", "1.18",
+                        "--sentence-silence", "0.55",
+                        "-f", str(wav)], input=narration, text=True,
+                       check=True, capture_output=True, env=env)
         mp4 = WORK / f"seg{i}.mp4"
         subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", str(png),
                         "-i", str(wav), "-c:v", "libx264", "-tune", "stillimage",
@@ -150,8 +166,27 @@ def main():
         parts.append(mp4)
     listing = WORK / "concat.txt"
     listing.write_text("".join(f"file '{p}'\n" for p in parts))
+    raw = WORK / "concat-raw.mp4"
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i",
-                    str(listing), "-c", "copy", str(OUT)],
+                    str(listing), "-c", "copy", str(raw)],
+                   check=True, capture_output=True)
+    # Two-pass loudnorm: measure, then apply with measured values so the
+    # narration lands at -16 LUFS integrated, true peak -1.5 dB.
+    measure = subprocess.run(
+        ["ffmpeg", "-i", str(raw), "-vn", "-af",
+         "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+         "-f", "null", "-"], capture_output=True, text=True)
+    blob = measure.stderr[measure.stderr.rindex("{"):]
+    stats = json.loads(blob[:blob.index("}") + 1])
+    print("loudnorm measured:", stats)
+    af = ("loudnorm=I=-16:TP=-1.5:LRA=11"
+          f":measured_I={stats['input_i']}:measured_TP={stats['input_tp']}"
+          f":measured_LRA={stats['input_lra']}"
+          f":measured_thresh={stats['input_thresh']}"
+          f":offset={stats['target_offset']}:linear=true")
+    subprocess.run(["ffmpeg", "-y", "-i", str(raw), "-c:v", "copy",
+                    "-af", af, "-c:a", "aac", "-b:a", "160k",
+                    "-ar", "48000", str(OUT)],
                    check=True, capture_output=True)
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
                             "format=duration,size", "-of", "json", str(OUT)],

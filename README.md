@@ -88,6 +88,8 @@ formulas, barrier rules, failure cases: `docs/method-note.md`.
   (`outputs/benchmark.json`).
 - `scripts/make_submission.py` — builds `dist/*.zip` submission bundle.
 - `docs/demo-video-script.md` — ≤5-minute demo narration + checklist.
-- `docs/demo-video.mp4` — rendered demo video (English TTS narration,
-  burned-in captions; built by `scripts/make_demo_video.py` from real
-  artefacts). Public link: https://youtu.be/E9u_1dsENgg
+- `docs/demo-video.mp4` — rendered demo video, 91 s (Piper
+  en_US-lessac-medium narration at a calm explaining pace, loudnorm
+  -16 LUFS, burned-in captions; built by `scripts/make_demo_video.py`
+  from real artefacts). Public link: https://youtu.be/E9u_1dsENgg
+  (re-upload pending for the clearer narration)
