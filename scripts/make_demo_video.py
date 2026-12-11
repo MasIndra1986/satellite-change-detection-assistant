@@ -25,7 +25,7 @@ WORK = ROOT / "outputs" / "demo-video"
 LIVE_RAW = WORK / "live-raw.webm"
 W, H = 1280, 720
 BG, FG, ACCENT, MUTED = (13, 27, 42), (240, 244, 248), (64, 196, 255), (160, 175, 190)
-VIDEO_LINK = "youtu.be/E9u_1dsENgg"
+VIDEO_LINK = "youtu.be/jNn7GKkaxPI"
 GITHUB_LINK = "github.com/MasIndra1986/satellite-change-detection-assistant"
 
 

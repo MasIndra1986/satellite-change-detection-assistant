@@ -97,6 +97,6 @@ formulas, barrier rules, failure cases: `docs/method-note.md`.
   honest validation, a real sub-pixel Gelt weir returning Uncertain,
   and a try-it ending. Piper en_US-lessac-medium narration at a calm
   explaining pace, loudnorm -16 LUFS, burned-in captions wrapped to
-  fit. Public link: https://youtu.be/E9u_1dsENgg
+  fit. Public link: https://youtu.be/jNn7GKkaxPI
   (re-upload pending owner approval of this cut)
 - Code: https://github.com/MasIndra1986/satellite-change-detection-assistant

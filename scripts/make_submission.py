@@ -52,7 +52,7 @@ def main():
                     "Method note: docs/method-note.md\n"
                     "Development validation: outputs/development/summary.md\n"
                     "Demo video script: docs/demo-video-script.md "
-                    "Demo video: https://youtu.be/E9u_1dsENgg\n"
+                    "Demo video: https://youtu.be/jNn7GKkaxPI\n"
                     "Code: https://github.com/MasIndra1986/"
                     "satellite-change-detection-assistant\n"
                     "No credentials or API keys are included or required.\n")
